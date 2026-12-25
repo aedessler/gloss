@@ -60,8 +60,8 @@ while [ -z "$PROVIDER" ]; do
     read -r choice
     case "$choice" in
         1) PROVIDER="openai";     KEY_VAR="OPENAI_API_KEY";     SUGGEST="gpt-5.4-mini" ;;
-        2) PROVIDER="anthropic";  KEY_VAR="ANTHROPIC_API_KEY";  SUGGEST="claude-sonnet-5" ;;
-        3) PROVIDER="tamu";       KEY_VAR="TAMU_AI_API_KEY";    SUGGEST="protected.Claude Sonnet 4.6" ;;
+        2) PROVIDER="anthropic";  KEY_VAR="ANTHROPIC_API_KEY";  SUGGEST="claude-sonnet-5-6" ;;
+        3) PROVIDER="tamu";       KEY_VAR="TAMU_AI_API_KEY";    SUGGEST="claude-sonnet-5-5" ;;
         4) PROVIDER="openrouter"; KEY_VAR="OPENROUTER_API_KEY"; SUGGEST="" ;;
         5) PROVIDER="ollama";     KEY_VAR="";                   SUGGEST="" ;;
         6) PROVIDER="custom";     KEY_VAR="GLOSS_API_KEY";      SUGGEST="" ;;

@@ -49,7 +49,7 @@ window running while you read.
 - Summaries fill in as they arrive — a long paper is readable within a couple of
   seconds. On a hosted provider the whole paper finishes in about a minute; on a
   local model, see the timing note below.
-- **Hover a paragraph** to highlight its summary, or hover a summary to
+- **Hover a paragraph** to highlight its summary, or click a summary to
   highlight its paragraph. A curve connects the active pair.
 - **Question** (or ⌘K) opens a panel where you can ask anything about the open
   paper. Answers are drawn from the document itself and cite the passages they

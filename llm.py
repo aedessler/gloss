@@ -49,11 +49,11 @@ PROVIDERS: dict[str, Provider] = {
     "openai": Provider(
         "https://api.openai.com/v1", "gpt-5.4-mini", "OPENAI_API_KEY"),
     "anthropic": Provider(
-        "https://api.anthropic.com/v1", "claude-sonnet-5", "ANTHROPIC_API_KEY",
+        "https://api.anthropic.com/v1", "claude-sonnet-5-6", "ANTHROPIC_API_KEY",
         note="Anthropic documents this as a compatibility layer for testing "
              "rather than a production surface."),
     "tamu": Provider(
-        "https://chat-api.tamu.ai/openai", "protected.Claude Sonnet 4.6",
+        "https://chat-api.tamu.ai/openai", "claude-sonnet-5-5",
         "TAMU_AI_API_KEY"),
     "openrouter": Provider(
         "https://openrouter.ai/api/v1", None, "OPENROUTER_API_KEY",

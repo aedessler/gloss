@@ -257,7 +257,6 @@ function render() {
     body.textContent = "Summarizing this paragraph...";
     card.append(head, body);
 
-    card.addEventListener("mouseenter", () => activate(para.id, false));
     card.addEventListener("click", () => activate(para.id, true));
     margin.appendChild(card);
     state.cards.set(para.id, card);

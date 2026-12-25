@@ -13,6 +13,20 @@ how to restart.
 Versions are `major.minor.patch` — the patch number moves for fixes, the minor
 for refinements, the major for a change in how the reader itself works.
 
+## 1.4.0 — 2026-12-24
+
+- **A summary card highlights only when clicked.** Moving the pointer across
+  the margin used to move the highlight with it; now the card and its
+  paragraph light up on a click. Hovering over the page text works as before.
+
+## 1.3.1 — 2026-12-24
+
+- **Newer default models.** TAMU AI now defaults to `claude-sonnet-5-5`, and
+  the Anthropic provider to `claude-sonnet-5-6`. A `GLOSS_MODEL` already set in
+  `.env` still wins, so an existing setup changes only when that line does.
+  Summaries are cached by model, so a paper opened again after switching is
+  summarized afresh.
+
 ## 1.3.0 — 2026-11-20
 
 - **Every summary card has an Explain button.** It opens the Question panel

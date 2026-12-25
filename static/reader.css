@@ -188,7 +188,7 @@ body:not(.reading) .bar { display: none; }
   transition: border-color 0.12s ease, color 0.12s ease, transform 0.12s ease;
   cursor: pointer;
 }
-.card:hover, .card.on {
+.card.on {
   border-left-color: var(--accent); color: var(--ink);
   box-shadow: var(--shadow); transform: translateX(-2px);
 }
@@ -206,7 +206,7 @@ body:not(.reading) .bar { display: none; }
   padding: 0 7px; border: 0; border-radius: 4px; cursor: pointer;
   background: transparent; color: var(--ink-soft);
 }
-.card:hover .explain, .card.on .explain { background: var(--accent-soft); color: var(--accent); }
+.card.on .explain { background: var(--accent-soft); color: var(--accent); }
 .card .explain:hover { background: var(--accent); color: #fff; }
 .card.pending .explain, .card.failed .explain { visibility: hidden; }
 .card .retry {
