@@ -13,6 +13,12 @@ how to restart.
 Versions are `major.minor.patch` — the patch number moves for fixes, the minor
 for refinements, the major for a change in how the reader itself works.
 
+## 1.4.1 — 2026-12-26
+
+- **Clicking anywhere on a summary card now works.** Where a card overlapped
+  the page, the page's invisible text layer took the click, so only the part
+  of the card past the edge of the paper responded.
+
 ## 1.4.0 — 2026-12-24
 
 - **A summary card highlights only when clicked.** Moving the pointer across

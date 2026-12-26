@@ -176,7 +176,9 @@ body:not(.reading) .bar { display: none; }
 
 /* --- margin --------------------------------------------------------------- */
 
-.margin { position: absolute; top: 0; }
+/* Cards overlap the paper's own white margin, so they have to stack above the
+   page's text layer, which would otherwise take the clicks meant for them. */
+.margin { position: absolute; top: 0; z-index: 3; }
 .doc.no-margin .margin, .doc.no-margin .leaders { display: none; }
 
 .card {
