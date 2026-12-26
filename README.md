@@ -62,7 +62,12 @@ window running while you read.
   paragraph it summarizes. Ask follow-ups from there as usual.
 - **Summaries** toggles the margin; **+ / −** zoom.
 - Reopening a paper you've read before is instant — summaries are cached in
-  `~/.cache/gloss/` by file hash.
+  `~/.cache/gloss/` by file hash. A paper you haven't opened for 30 days is
+  cleaned up the next time Gloss starts: its page images and summaries are
+  deleted, to be made again if you reopen it, and if you had dragged the PDF in,
+  Gloss's copy of it goes to the Trash (macOS 15 or later; on earlier versions
+  the copy stays). PDFs in the Recent list are kept, and ones you opened with
+  **Choose a PDF** are never touched.
 
 ## How it works
 

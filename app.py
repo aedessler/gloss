@@ -15,9 +15,12 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
+import shutil
 import socket
 import subprocess
 import threading
+import time
 import urllib.error
 import urllib.request
 import webbrowser
@@ -33,7 +36,7 @@ import summarize
 # The one place the version is written down.  It reaches the opening screen,
 # the /api/health probe below, and the startup banner from here; what changed in
 # each version is recorded in CHANGELOG.md.
-__version__ = "1.4.2"
+__version__ = "1.5.0"
 
 CACHE_DIR = Path.home() / ".cache" / "gloss"
 PAGE_DIR = CACHE_DIR / "pages"
@@ -41,6 +44,8 @@ UPLOAD_DIR = CACHE_DIR / "uploads"
 RECENTS = CACHE_DIR / "recents.json"
 RENDER_DPI = 144          # 2x the PDF's native 72 dpi, so pages stay sharp
 MAX_RECENTS = 5
+KEEP_DAYS = 30            # a paper unopened this long is cleaned up at startup
+TRASH = "/usr/bin/trash"  # ships with macOS 15 and later
 PORTS = (5017, 5018, 5019)   # bound in order; also where a running copy is sought
 
 app = Flask(__name__)
@@ -70,6 +75,84 @@ def _remember(path: str, title: str) -> None:
         RECENTS.write_text(json.dumps(entries[:MAX_RECENTS]))
     except OSError:
         pass
+
+
+def _touch(sha: str, path: str) -> None:
+    """Mark everything kept for a paper as used now, which is what
+    `_clean_cache` measures age from.
+
+    A PDF is touched only when it is Gloss's own copy: one opened with the file
+    chooser is the reader's original, and its date is not ours to change.
+    """
+    kept = [PAGE_DIR / sha]
+    kept += [CACHE_DIR / kind / f"{sha}.json" for kind in ("summaries", "briefs")]
+    if Path(path).parent == UPLOAD_DIR:
+        kept.append(Path(path))
+    for item in kept:
+        try:
+            os.utime(item)
+        except OSError:
+            pass          # not made yet, or not ours to write
+
+
+def _clean_cache() -> str:
+    """Clear out papers unopened for KEEP_DAYS. Returns a line saying what went.
+
+    Page images, summaries and briefs are deleted, since reopening the paper
+    makes them again.  A dragged-in PDF is not like that: the copy here may be
+    the only one the reader still has, so it goes to the Trash, and if it cannot
+    go there it stays.  PDFs in the Recent list stay too, or their entries would
+    point at nothing.
+    """
+    cutoff = time.time() - KEEP_DAYS * 86400
+
+    def stale(kind, pattern, folders=False):
+        found = []
+        try:
+            for item in (CACHE_DIR / kind).iterdir():
+                if (re.fullmatch(pattern, item.name, re.I)
+                        and not item.is_symlink()
+                        and (item.is_dir() if folders else item.is_file())
+                        and item.stat().st_mtime < cutoff):
+                    found.append(item)
+        except OSError:
+            pass
+        return found
+
+    recent = {entry.get("path") for entry in _recents()}
+    pdfs = [p for p in stale("uploads", r".+\.pdf") if str(p) not in recent]
+    if pdfs:
+        try:
+            subprocess.run([TRASH, *map(str, pdfs)], capture_output=True,
+                           timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    trashed = sum(1 for p in pdfs if not p.exists())
+
+    cleared = set()
+    for folder in stale("pages", r"[0-9a-f]{20}", folders=True):
+        shutil.rmtree(folder, ignore_errors=True)
+        if not folder.exists():
+            cleared.add(folder.name)
+    for kind in ("summaries", "briefs"):
+        for item in stale(kind, r"[0-9a-f]{20}\.json"):
+            try:
+                item.unlink()
+                cleared.add(item.stem)
+            except OSError:
+                pass
+
+    done = []
+    if trashed:
+        done.append(f"{trashed} PDF{'s' * (trashed != 1)} moved to the Trash")
+    if cleared:
+        done.append("saved pages and summaries deleted for "
+                    f"{len(cleared)} paper{'s' * (len(cleared) != 1)}")
+    if trashed < len(pdfs):
+        stuck = len(pdfs) - trashed
+        done.append(f"{stuck} old PDF{'s' * (stuck != 1)} kept, because "
+                    "the Trash could not be used")
+    return f"Unopened for {KEEP_DAYS} days: {'; '.join(done)}." if done else ""
 
 
 def _title_for(path: str, doc: dict) -> str:
@@ -116,6 +199,7 @@ def _open_pdf(path: str) -> dict:
     if not os.path.exists(path):
         raise FileNotFoundError(path)
     sha = summarize.sha_of(path)
+    _touch(sha, path)
     with _lock:
         if sha in _docs:
             _remember(path, _docs[sha]["title"])
@@ -403,10 +487,18 @@ if __name__ == "__main__":
         webbrowser.open(running)
         raise SystemExit(0)
 
+    # Only the copy that is about to serve cleans up, and before it opens
+    # anything, so nothing in use can be taken away.
+    try:
+        cleaned = _clean_cache()
+    except Exception as exc:                                # noqa: BLE001
+        cleaned = f"Could not clean up old files: {exc}"
     port = _free_port()
     url = f"http://127.0.0.1:{port}/"
     print(f"Gloss {__version__} running at {url}")
     print("Leave this window open while you read.  Press Ctrl-C to quit.")
+    if cleaned:
+        print(f"  {cleaned}")
     notice = summarize.check_ready()
     if notice:
         print(f"  NOTE: {notice}")

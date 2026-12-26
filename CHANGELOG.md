@@ -13,6 +13,16 @@ how to restart.
 Versions are `major.minor.patch` — the patch number moves for fixes, the minor
 for refinements, the major for a change in how the reader itself works.
 
+## 1.5.0 — 2026-12-26
+
+- **Old papers are cleaned up when Gloss starts.** Nothing in
+  `~/.cache/gloss/` was ever removed. Now a paper unopened for 30 days has its
+  page images and summaries deleted, which reopening it makes again, and its
+  dragged-in PDF moved to the Trash rather than deleted, since that copy may be
+  the only one left. PDFs in the Recent list stay, and one opened with the file
+  chooser is never touched. Reopening was not recorded before this version, so
+  the first cleanup counts a PDF's age from the day it was dragged in.
+
 ## 1.4.2 — 2026-12-26
 
 - **A paragraph that runs through three columns stays one paragraph.** One
