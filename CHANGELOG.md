@@ -13,6 +13,13 @@ how to restart.
 Versions are `major.minor.patch` — the patch number moves for fixes, the minor
 for refinements, the major for a change in how the reader itself works.
 
+## 1.4.2 — 2026-12-26
+
+- **A paragraph that runs through three columns stays one paragraph.** One
+  that began in a right-hand column and filled the left-hand column of the next
+  page was cut off there, so its ending got a card of its own, summarized as if
+  it started mid-sentence.
+
 ## 1.4.1 — 2026-12-26
 
 - **Clicking anywhere on a summary card now works.** Where a card overlapped

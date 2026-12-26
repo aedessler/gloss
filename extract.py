@@ -935,11 +935,17 @@ def extract(path: str) -> dict:
 
     # A paragraph that fills its column to the right margin continues into the
     # next column or page; stitch those halves back together.
+    #
+    # Whether it filled its column is judged against the lines it has in the
+    # column it last ran into, which is what `where` and `tail` keep.  Measured
+    # against every line stitched so far, a paragraph that began in a right-hand
+    # column could never leave the left-hand one it ran into next: that column's
+    # full lines all look short beside the first one's.
     stitched = []
     for key, group, measure in groups:
         if stitched:
-            prev_key, prev_col, prev_measure = stitched[-1]
-            col_right = max(l.x1 for l in prev_col)
+            prev_key, prev_col, prev_measure, where, tail = stitched[-1]
+            col_right = max(l.x1 for l in tail)
             prev_full = prev_col[-1].x1 >= col_right - 1.0
             starts_flush = True
             if len(group) > 1:
@@ -961,13 +967,15 @@ def extract(path: str) -> dict:
             divided = any(prev_key < hk <= key for hk, _ in heads)
             if prev_full and starts_flush and same_measure and not divided \
                     and not _SENT_END_RE.search(prev_col[-1].text):
-                stitched[-1] = (prev_key, prev_col + group, prev_measure)
+                tail = tail + group if key[:2] == where else group
+                stitched[-1] = (prev_key, prev_col + group, prev_measure,
+                                key[:2], tail)
                 continue
-        stitched.append((key, group, measure))
+        stitched.append((key, group, measure, key[:2], group))
 
     pending = list(heads)
     paragraphs, section, stop = [], "", False
-    for key, group, _ in stitched:
+    for key, group, *_ in stitched:
         text = _join(group)
         if not text:
             continue
