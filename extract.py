@@ -36,7 +36,8 @@ abstract sitting close above a two-column body hides the gutter entirely, so the
 columns interleave and every "paragraph" is one line of column 1 welded to one
 line of column 2.  Region width is then also what limits stitching: a paragraph
 continues into a column of the *same measure*, never into a table cell or a
-full-width caption that merely came next in reading order.
+full-width caption that merely came next in reading order.  Those get stepped
+over instead: a paragraph interrupted by a figure resumes on the far side of it.
 """
 
 from __future__ import annotations
@@ -55,15 +56,21 @@ LEADING_BREAK = 1.35    # leading > this * median leading starts a paragraph
 INDENT_MIN = 4.0        # points of first-line indent that counts as a break
 SHORT_FRAC = 0.12       # last line ending this fraction of column width short
 JUSTIFIED_FRAC = 0.55   # fraction of flush-right lines that means "justified"
+STRETCH_MAX = 2.0       # word gaps up to this many times the type size are one line
 COL_GAP_MIN_PT = 8.0    # a column gutter is at least this many points wide
 SPANNER_MAX_FRAC = 0.35  # above this share, full-width lines are the body itself
 DROP_CAP_RATIO = 1.8    # an initial this many times body size is a drop cap
 IMG_OVERLAP = 0.6       # drop a line this covered by an image (figure interior)
 STITCH_MEASURE = 0.7    # a continuation's column is this close in width
+SAME_TYPE = 0.3         # sizes this close are one style: 9.5 pt body, 10 pt heading
+RESUME_MIN_FRAC = 0.2   # columns narrower than this share of the page hold no prose
+MEASURE_RUN = 3         # lines sharing both edges that make a block of its own measure
+EDGE_TOL = 2.0          # edges this close, in points, are the same edge
+HEAD_FONT_SHARE = 0.05  # a font holding less of the text than this is a display font
 MIN_PARA_CHARS = 180    # below this a paragraph is shown but not summarized
 MIN_BODY_LINES = 25     # fewer than this in a whole document means "no text layer"
 BODY_SHARE = 0.25       # a second body size must hold this share of the text
-BODY_SPAN = 0.25        # ...and sit within this fraction of the dominant size
+BODY_SPAN = 0.25        # ...and sit within this fraction of the larger of the two
 BODY_LINE_RATIO = 0.6   # ...and have lines about as long (rejects table cells)
 LEAD_PAGES = 8          # opening pages that decide the dominant body size
 SAMPLE_PAGES = 32       # further pages sampled when looking for a second one
@@ -101,6 +108,13 @@ _STOP_RE = re.compile(
 _LINENUM_RE = re.compile(r"\s+\d{1,4}\s*$")
 _COUNTER_RE = re.compile(r"^\d{1,4}$")
 _SENT_END_RE = re.compile(r"[.!?][\"'’”)\]]*\s*$")
+_LETTERED_RE = re.compile(r"[a-z][.)]\s")     # "b. Model description"
+# How a font's name says bold when it does not spell the word: "AdvPSTIM10-B".
+_BOLD_SUFFIX_RE = re.compile(r"[-.](B|Bd|BI)$")
+_WORD_RE = re.compile(r"[^\W\d_]{2}")          # a word, not "1.", "(a)" or a bullet
+# A caption's label with nothing after it: "Fig. 2.", "Table S1".
+_LABEL_RE = re.compile(r"^\s*(fig(ure)?|table|box|scheme)\b\.?\s*[a-z]?\d+[a-z]?\s*[.:|]?\s*$",
+                       re.I)
 
 
 def _clean_heading(text: str) -> str:
@@ -128,6 +142,9 @@ class Line:
     text: str
     size: float
     bold: bool
+    opens: bool = False     # carries a caption's label, so nothing precedes it
+    font: str = ""          # the font most of it is set in
+    leads_bold: bool = False    # its first word is bold, not just some later one
 
     @property
     def x0(self): return self.bbox[0]
@@ -200,6 +217,27 @@ def _line_size(spans) -> float:
     return max(round(s["size"], 1) for s in _inked(spans))
 
 
+def _is_bold(span) -> bool:
+    """True when a span is set in bold, however the PDF lets that be known.
+
+    PyMuPDF's bold flag comes from the font's descriptor, and publishers'
+    subset fonts often leave it unset.  The Journal of Climate's headings are in
+    "AdvPSTIM10-B", flagged as plain, so not one of its numbered headings was
+    recognized and no card in the paper carried a section.
+    """
+    font = span["font"]
+    return bool(span["flags"] & 16 or "bold" in font.lower()
+                or _BOLD_SUFFIX_RE.search(font))
+
+
+def _line_font(spans) -> str:
+    """The font most of a line is set in."""
+    chars = Counter()
+    for span in _inked(spans):
+        chars[span["font"]] += len(span["text"].strip())
+    return chars.most_common(1)[0][0] if chars else ""
+
+
 def _sampled_pages(doc):
     """Page numbers to measure font sizes on: the opening, then a spread.
 
@@ -232,6 +270,14 @@ def _body_sizes(doc):
     its lines are about as long as the dominant size's.  That last test is what
     separates a second column of prose from a big multi-page table, whose cells
     are set at a similar size but wrap after a couple of words.
+
+    Close is measured against the larger of the two sizes, so that it does not
+    matter which one won the count.  Nature Communications sets 9.5 pt text and
+    7.5 pt Methods, and in a nine-page paper the Methods and references hold
+    more characters than the text does.  Measured against 7.5 pt, the text was
+    an eighth of a point too far away to be body, and every paragraph of the
+    article proper was dropped: the reader showed the pages with cards for the
+    captions and nothing else.  The same two sizes pass when 9.5 pt wins.
     """
     lead_pages, sample = _sampled_pages(doc)
     lead_pages = set(lead_pages)
@@ -276,7 +322,7 @@ def _body_sizes(doc):
         share = max(_ratio(lead[size], lead[dominant]),
                     _ratio(count, chars[dominant]))
         if (share >= BODY_SHARE
-                and abs(size - dominant) <= BODY_SPAN * dominant
+                and abs(size - dominant) <= BODY_SPAN * max(size, dominant)
                 and size in lengths
                 and statistics.median(lengths[size]) >= BODY_LINE_RATIO * reference):
             sizes.add(size)
@@ -353,8 +399,9 @@ def _raw_lines(page):
                 bbox=list(line["bbox"]),
                 text=text,
                 size=_line_size(spans),
-                bold=any(s["flags"] & 16 or "bold" in s["font"].lower()
-                         for s in spans),
+                bold=any(_is_bold(s) for s in spans),
+                font=_line_font(spans),
+                leads_bold=_is_bold(spans[0]),
             ))
     out.sort(key=lambda l: (round(l.y0, 1), l.x0))
     return out
@@ -426,7 +473,7 @@ def page_spans(page) -> list:
 
     They come out in reading order, and on a two-column page that is not the
     order the PDF stores them in.  Sorting by column and then by y -- the key
-    `extract` sorts paragraphs by, from the same `_segment` -- is what keeps a
+    `extract` sorts paragraphs by, from the same `_regions` -- is what keeps a
     selection dragged down one column from coming back interleaved with the
     other.  `line` numbers the lines within the page, so the reader can tell a
     span that continues a line from one that starts the next.
@@ -441,11 +488,21 @@ def page_spans(page) -> list:
     # _raw_lines has already dropped what should not be selectable: rotated
     # running heads, and text that turns out to be part of a figure.
     lines = _raw_lines(page)
-    columns = _segment(lines, page.rect.width) if lines else []
+    labelled = _label_rows(lines)
+    labels = {id(label) for label, _ in labelled}
+    columns = _regions([l for l in lines if id(l) not in labels],
+                       page.rect.width) if lines else []
     order = {}
     for index, column in enumerate(columns):
         for line in column:
             order[id(line)] = (index, round(line.y0, 1), line.x0)
+        # A symbol can lift one piece of a line a hair above the rest, which
+        # would put it first.
+        for row in _stretched_rows(column):
+            for line in row:
+                order[id(line)] = (index, round(row[0].y0, 1), line.x0)
+    for label, line in labelled:
+        order[id(label)] = (*order[id(line)][:2], label.x0)
     lines.sort(key=lambda l: order.get(id(l),
                                        (len(columns), round(l.y0, 1), l.x0)))
 
@@ -605,6 +662,45 @@ def _split_columns(lines, page_width):
     return _split_columns(left, page_width) + _split_columns(right, page_width)
 
 
+def _same_row(a, b) -> bool:
+    """True when two lines sit side by side rather than one above the other."""
+    shared = min(a.y1, b.y1) - max(a.y0, b.y0)
+    return shared > 0.6 * min(a.y1 - a.y0, b.y1 - b.y0)
+
+
+def _rows(lines) -> list:
+    """`lines` as rows from the top down, each a list of the pieces level with it."""
+    rows = []
+    for line in sorted(lines, key=lambda l: l.y0 + l.y1):
+        if rows and _same_row(rows[-1][0], line):
+            rows[-1].append(line)
+        else:
+            rows.append([line])
+    return rows
+
+
+def _closing_lines(ordered, spanning) -> set:
+    """The short last lines of full-width paragraphs, which cross no gutter.
+
+    The last line of a full-width caption can stop well short of the middle of
+    the page.  By its own geometry it is then the first line of the left-hand
+    column, and the caption loses its ending.  It gives itself away by sitting
+    tight under a full-width line, in the same type and on the same left edge,
+    with nothing beside it: a real first line of a column has the other column's
+    first line for company.
+    """
+    closing = set()
+    for above, line in zip(ordered, ordered[1:]):
+        if (id(above) in spanning and id(line) not in spanning
+                and abs(line.x0 - above.x0) <= 2.0
+                and abs(line.size - above.size) <= SAME_TYPE
+                and line.y0 - above.y1 <= 0.5 * (above.y1 - above.y0)
+                and not any(_same_row(line, other)
+                            for other in ordered if other is not line)):
+            closing.add(id(line))
+    return closing
+
+
 def _split_at_spanners(lines, page_width):
     """Cut a region at the lines that run across its full width.
 
@@ -634,8 +730,10 @@ def _split_at_spanners(lines, page_width):
     if len(_split_columns(rest, page_width)) < 2:
         return [lines]
 
+    ordered = sorted(lines, key=lambda l: (round(l.y0, 1), l.x0))
+    spanning |= _closing_lines(ordered, spanning)
     runs, current, was = [], [], None
-    for line in sorted(lines, key=lambda l: (round(l.y0, 1), l.x0)):
+    for line in ordered:
         crosses = id(line) in spanning
         if was is not None and crosses != was:
             runs.append(current)
@@ -696,10 +794,146 @@ def _segment(lines, page_width, depth=0):
         for stripe in stripes:
             out.extend(_segment(stripe, page_width, depth + 1))
         return out
-    # Now split into columns and stop.  Inside a single column reading order is
-    # just top-to-bottom, and cutting further would leave regions too small to
-    # measure indent and justification reliably.
-    return _split_columns(lines, page_width)
+    # Now split into columns.  Inside a single column reading order is just
+    # top-to-bottom, and cutting further would leave regions too small to
+    # measure indent and justification reliably -- unless what came out as one
+    # column is not one, which `_restack` looks for.
+    columns = _split_columns(lines, page_width)
+    if len(columns) < 2:
+        return columns
+    out = []
+    for column in columns:
+        out.extend(_restack(column, page_width, depth))
+    return out
+
+
+def _box(lines):
+    """The (x0, x1, y0, y1) a region's lines occupy."""
+    return (min(l.x0 for l in lines), max(l.x1 for l in lines),
+            min(l.y0 for l in lines), max(l.y1 for l in lines))
+
+
+def _restack(column, page_width, depth):
+    """A "column" that is really a stack of regions, cut into them.
+
+    Science sets three columns and lets an abstract, or a figure and its
+    caption, run across two of them.  The first cut such a page admits is the
+    one that frees the third column, because the wide element crosses the other
+    gutter.  What is left is then filed as a single column twice the proper
+    width, and its two real columns interleave: a paragraph in the first lost
+    its opening lines and picked up a line from the second, and the last line
+    above a figure was welded to the caption below it.
+
+    So each column is segmented again as if it were a page.  The result is kept
+    only when it finds text set side by side.  A true column comes back as
+    nothing more than slices of itself, and is better left whole.
+    """
+    regions = _segment(column, page_width, depth + 1)
+    boxes = [_box(r) for r in regions if r]
+    for i, a in enumerate(boxes):
+        for b in boxes[i + 1:]:
+            apart = a[1] <= b[0] or b[1] <= a[0]
+            level = min(a[3], b[3]) > max(a[2], b[2])
+            if apart and level:
+                return regions
+    return [column]
+
+
+def _split_measures(column):
+    """Cut a column around each run of lines set to a narrower measure of its own.
+
+    Science stands a caption beside its figure, in a strip less than half the
+    column wide, with what is left of the column's own text right above it.
+    Every line of the caption then reads as indented, so the caption shatters
+    into one-line paragraphs, and the first of them is welded onto the
+    unfinished sentence above.  A caption can also begin beside its figure and
+    finish beneath it at the full width, and then the wide lines set the right
+    margin that the narrow ones are judged against.
+
+    Lines that share both edges, at well under the column's measure, are a
+    block of their own.  The block takes in the indented first lines and short
+    last lines of its own paragraphs.  What it must not be confused with is a
+    hanging indent, whose first line starts further left, in the same type, and
+    sits tight above the rest.
+    """
+    rows = _rows(column)
+    if len(rows) <= MEASURE_RUN:
+        return [column]
+    left = _percentile([l.x0 for l in column], 0.15)
+    right = _percentile([l.x1 for l in column], 0.9)
+    narrow = STITCH_MEASURE * (right - left)
+    edges = [(min(l.x0 for l in row), max(l.x1 for l in row)) for row in rows]
+    tops = [min(l.y0 for l in row) for row in rows]
+
+    def hangs(i, j):
+        """True when rows i..j carry on from the row above them."""
+        if i == 0 or edges[i - 1][0] >= edges[i][0] - EDGE_TOL:
+            return False
+        block = [l for row in rows[i:j] for l in row]
+        step = statistics.median(b - a for a, b in zip(tops[i:j], tops[i + 1:j]))
+        return (abs(_type_size(rows[i - 1]) - _type_size(block)) <= SAME_TYPE
+                and tops[i] - tops[i - 1] <= LEADING_BREAK * step + 1)
+
+    runs, i = [], 0
+    while i < len(rows):
+        x0, x1 = edges[i]
+        j = i + 1
+        while (j < len(rows) and abs(edges[j][0] - x0) <= EDGE_TOL
+               and abs(edges[j][1] - x1) <= EDGE_TOL):
+            j += 1
+        if j - i >= MEASURE_RUN and x1 - x0 < narrow and not hangs(i, j):
+            start, floor = i, runs[-1][1] if runs else 0
+            # An indented first line above: inside the block, on its right edge.
+            while (start > floor and edges[start - 1][0] >= x0 - EDGE_TOL
+                   and abs(edges[start - 1][1] - x1) <= EDGE_TOL):
+                start -= 1
+            # Below, anything inside the block that keeps to one of its edges.
+            while (j < len(rows) and edges[j][0] >= x0 - EDGE_TOL
+                   and edges[j][1] <= x1 + EDGE_TOL
+                   and (abs(edges[j][0] - x0) <= EDGE_TOL
+                        or abs(edges[j][1] - x1) <= EDGE_TOL)):
+                j += 1
+            runs.append((start, j))
+        i = j
+    if not runs:
+        return [column]
+
+    cuts = sorted({0, len(rows)} | {k for run in runs for k in run})
+    return [[l for row in rows[a:b] for l in row] for a, b in zip(cuts, cuts[1:])]
+
+
+def _regions(lines, page_width):
+    """A page's lines as regions in reading order, each set to one measure."""
+    out = []
+    for column in _segment(lines, page_width):
+        out.extend(_split_measures(column))
+    return out
+
+
+def _home(line, boxes) -> int:
+    """The index of the region a heading belongs to, given every region's box.
+
+    That is the first region it stands over.  But regions can be stacked -- an
+    abstract over the two columns it spans, or the two halves of a column that
+    a band of white cuts across the page -- and a heading halfway down the page
+    would then be filed under whatever is at the top, ahead of everything above
+    it in its own column.  One paper had its Methods labelled "References",
+    and so left unsummarized, by a heading at the foot of the other column.
+
+    So the region it sits inside comes first, then the one that starts just
+    beneath it, since a heading introduces what follows, then the one that ends
+    just above.
+    """
+    mid, y = (line.x0 + line.x1) / 2, line.y0
+    over = [i for i, box in enumerate(boxes) if box[0] - 2 <= mid <= box[1] + 2]
+    if not over:
+        return min(range(len(boxes)),
+                   key=lambda i: abs(mid - (boxes[i][0] + boxes[i][1]) / 2))
+    slack = 2 * (line.y1 - line.y0)
+    inside = [i for i in over if boxes[i][2] <= y <= boxes[i][3]]
+    below = [i for i in over if 0 < boxes[i][2] - y <= slack]
+    above = [i for i in over if 0 < y - boxes[i][3] <= slack]
+    return (inside or below or above or over)[0]
 
 
 def _percentile(values, q):
@@ -727,11 +961,99 @@ def _median_leading(lines) -> float:
     return statistics.median(steps)
 
 
+def _stretched_rows(column) -> list:
+    """The lines of a column that arrive in pieces, each as its pieces in order.
+
+    Justifying a line with few words in it opens gaps wide enough that PyMuPDF
+    takes every word for a line of its own.  Left like that, each word stands to
+    the right of the column edge and so reads as an indented new paragraph: one
+    PNAS sentence came out as six, the longest starting "and SST+DUST+CROP),
+    however".
+
+    What sets such a line apart from a row of a table is that justification
+    shares the slack out evenly.  The pieces run from one edge of the column to
+    the other, and the gaps between them are the same to a fraction of a point.
+    A single gap has nothing to be compared with, and is as likely to follow a
+    bullet or a run-in heading, so there the first piece has to be most of the
+    line -- or a word that carries on a sentence the line above left unfinished,
+    which is all a caption 73 pt wide has room for: "Mean", a gap, and
+    "precipitation".
+    """
+    if len(column) < 2:
+        return []
+    left = _percentile([l.x0 for l in column], 0.15)
+    right = _percentile([l.x1 for l in column], 0.9)
+    width = max(right - left, 1.0)
+
+    def carries_on(k, row):
+        """True when the row runs on from a full, unfinished line above it."""
+        if not k or not _WORD_RE.search(row[0].text):
+            return False
+        above = max(rows[k - 1], key=lambda l: l.x1)
+        return above.x1 >= right - 3.0 and not _SENT_END_RE.search(above.text)
+
+    rows, found = _rows(column), []
+    for k, row in enumerate(rows):
+        if len(row) < 2:
+            continue
+        row.sort(key=lambda l: l.x0)
+        gaps = [b.x0 - a.x1 for a, b in zip(row, row[1:])]
+        if (row[0].x0 <= left + SHORT_FRAC * width and row[-1].x1 >= right - 3.0
+                and min(gaps) > 0 and max(gaps) - min(gaps) <= 0.5
+                and max(gaps) <= STRETCH_MAX * max(l.size for l in row)
+                and (len(row) > 2 or row[0].x1 - row[0].x0 >= 0.5 * width
+                     or carries_on(k, row))):
+            found.append(row)
+    return found
+
+
+def _label_rows(lines) -> list:
+    """Each caption label that stands apart from its caption, as [label, line].
+
+    PNAS sets "Fig. 2." in bold with a wide space after it, and PyMuPDF returns
+    the label as a line of its own.  A hair lower than the text beside it, it
+    then sorts after the caption's first line, ends short, and so cuts the
+    caption in two.  This has to be put right before the page is cut into
+    columns, because a label alone does not look like part of a full-width line.
+    """
+    found = []
+    for label in lines:
+        if not _LABEL_RE.match(label.text):
+            continue
+        beside = [l for l in lines if l is not label and _same_row(label, l)
+                  and 0 < l.x0 - label.x1 <= STRETCH_MAX * label.size
+                  and abs(l.size - label.size) <= SIZE_TOL]
+        if beside:
+            found.append([label, min(beside, key=lambda l: l.x0)])
+    return found
+
+
+def _mend(lines, rows, opens=False) -> list:
+    """`lines`, with the pieces listed in each of `rows` made one line."""
+    lines = list(lines)
+    for row in rows:
+        pieces = {id(l) for l in row}
+        lines = [l for l in lines if id(l) not in pieces]
+        lines.append(Line(
+            page=row[0].page,
+            bbox=[row[0].x0, min(l.y0 for l in row),
+                  row[-1].x1, max(l.y1 for l in row)],
+            text=" ".join(l.text.strip() for l in row),
+            size=max(l.size for l in row),
+            bold=all(l.bold for l in row),
+            opens=opens or row[0].opens,
+            font=row[0].font,
+            leads_bold=row[0].leads_bold,
+        ))
+    return lines
+
+
 def _group_paragraphs(column):
     """Group one column's lines into paragraphs using indent / short / leading."""
     if not column:
         return []
-    column = sorted(column, key=lambda l: (round(l.y0, 1), l.x0))
+    column = sorted(_mend(column, _stretched_rows(column)),
+                    key=lambda l: (round(l.y0, 1), l.x0))
     leading = _median_leading(column)
     left = _percentile([l.x0 for l in column], 0.15)
     right = _percentile([l.x1 for l in column], 0.9)
@@ -740,7 +1062,7 @@ def _group_paragraphs(column):
 
     groups, current = [], []
     for line in column:
-        brk = False
+        brk = line.opens
         if current:
             prev = current[-1]
             if line.y0 - prev.y0 > LEADING_BREAK * leading + 1:
@@ -823,6 +1145,92 @@ def _content_right(page) -> float:
     return right or page.rect.width
 
 
+# --- stitching --------------------------------------------------------------
+
+def _type_size(lines) -> float:
+    """The size a run of lines is set in, whatever symbols one of them holds."""
+    return statistics.median(l.size for l in lines)
+
+
+def _same_measure(a, b) -> bool:
+    return STITCH_MEASURE * a <= b <= a / STITCH_MEASURE
+
+
+def _starts_flush(group) -> bool:
+    """True unless the first line announces a new paragraph.
+
+    It does so by being indented, or by carrying the label of a caption.
+    """
+    return not group[0].opens and (
+        len(group) == 1
+        or group[0].x0 <= min(l.x0 for l in group[1:]) + INDENT_MIN)
+
+
+def _runs_on(tail, group) -> bool:
+    """True when `group` is set straight on beneath `tail`, whatever its width.
+
+    A caption can begin in a strip beside its figure and finish beneath it at
+    the full width.  The measure changes there and the paragraph does not: the
+    next line keeps the left edge, the type and the leading.
+    """
+    if len(tail) < 2:
+        return False
+    last, first = tail[-1], group[0]
+    step = last.y0 - tail[-2].y0
+    return (first.page == last.page and abs(first.x0 - last.x0) <= EDGE_TOL
+            and abs(first.size - last.size) <= SAME_TYPE
+            and 0 < first.y0 - last.y0 <= 1.15 * step)
+
+
+def _left_open(lines, tail) -> bool:
+    """True when a paragraph fills its last line without finishing its sentence.
+
+    `tail` is the lines it has in the column it last ran into, and only those
+    say what a full line is there.
+    """
+    return (lines[-1].x1 >= max(l.x1 for l in tail) - 1.0
+            and not _SENT_END_RE.search(lines[-1].text))
+
+
+def _interrupted(stitched, recent, key, group, measure, page_width):
+    """The index of the paragraph `group` resumes from beyond a figure, or None.
+
+    A figure at the top of a page puts its labels and its caption, in reading
+    order, between the two halves of a paragraph that runs over the page break.
+    Neither belongs to the paragraph, so the one to compare with is not whatever
+    came last but the last thing set in the same style: same size, same measure.
+    `recent` lists the paragraphs by when each was last added to.
+
+    Guessing across a gap needs more evidence than carrying on from one column
+    to the next.  The text has to have really moved to another column or page;
+    within a column, what comes between is usually an equation, and lines pulled
+    from either side of one would read out of order.  And it has to open in
+    lowercase, because a capital there is far more often a new paragraph or a
+    caption.  That leaves apart the odd sentence that resumes on a proper noun,
+    which costs a second card rather than a false sentence.
+    """
+    opening = group[0].text.strip()
+    if (measure < RESUME_MIN_FRAC * page_width
+            or not opening[:1].islower() or _LETTERED_RE.match(opening)
+            or not _starts_flush(group)):
+        return None
+    size = _type_size(group)
+    for i in reversed(recent):
+        _, lines, prev_measure, where, tail = stitched[i]
+        if where[0] < key[0] - 1:
+            return None
+        if (abs(_type_size(tail) - size) > SAME_TYPE
+                or not _same_measure(prev_measure, measure)):
+            continue
+        moved = (key[0] != where[0]
+                 or min(l.x0 for l in group) > max(l.x1 for l in tail))
+        # The last line has to span its column too.  A row of figure labels ends
+        # flush with its own rightmost label, and so looks full without it.
+        spans = lines[-1].x1 - lines[-1].x0 >= STITCH_MEASURE * prev_measure
+        return i if moved and spans and _left_open(lines, tail) else None
+    return None
+
+
 # --- top level --------------------------------------------------------------
 
 def extract(path: str) -> dict:
@@ -879,11 +1287,30 @@ def extract(path: str) -> dict:
     # same line.  A line that is *only* a section name is different: it is set
     # apart from the prose, and leaving it in would splice a stray word into
     # whichever paragraph happens to share its vertical position.
+    #
+    # The bold has to start the line.  A list item with a bold term after a
+    # plain number -- "1) HWN: the total number of heat waves" -- is numbered
+    # like a heading, and labelled the next seven paragraphs of one paper.
+    #
+    # Bold is not always there to be read.  Nature's fonts carry made-up names
+    # and no bold flag, so "Results" and "References" look like any other line
+    # of 9.5 pt text.  What still marks them is the font itself: a section name
+    # alone on its line, in a font that sets almost none of the document, is a
+    # heading.  Missing "References" is the costly one, since every entry in the
+    # list is then offered for summary.
+    fonts = Counter()
+    for line in all_lines:
+        fonts[line.font] += len(line.text.strip())
+    display = HEAD_FONT_SHARE * sum(fonts.values())
     standalone = []
     for line in all_lines:
-        if line.bold and len(line.text.strip()) < 120 and _HEADING_RE.match(line.text):
+        if len(line.text.strip()) >= 120:
+            continue
+        named = _SECTION_RE.match(line.text) or _STOP_RE.match(line.text)
+        if (line.leads_bold and _HEADING_RE.match(line.text)) or (
+                named and fonts[line.font] < display):
             heading_lines.append(line)
-            if _SECTION_RE.match(line.text):
+            if named:
                 standalone.append(id(line))
     if standalone:
         drop = set(standalone)
@@ -905,20 +1332,17 @@ def extract(path: str) -> dict:
         page_lines = by_page.get(page["number"], [])
         if not page_lines:
             continue
-        columns = _segment(page_lines, page["width"])
-        bounds = [(min(l.x0 for l in c), max(l.x1 for l in c)) for c in columns]
+        page_lines = _mend(page_lines, _label_rows(page_lines), opens=True)
+        columns = _regions(page_lines, page["width"])
+        boxes = [_box(c) for c in columns]
         for ci, column in enumerate(columns):
-            measure = bounds[ci][1] - bounds[ci][0]
+            measure = boxes[ci][1] - boxes[ci][0]
             for group in _group_paragraphs(column):
                 groups.append(((page["number"], ci, group[0].y0), group, measure))
         for line in heads_by_page.get(page["number"], []):
             mid = (line.x0 + line.x1) / 2
-            ci = next((i for i, (lo, hi) in enumerate(bounds) if lo - 2 <= mid <= hi + 2),
-                      min(range(len(bounds)),
-                          key=lambda i: abs(mid - sum(bounds[i]) / 2)) if bounds else 0)
-            if not bounds:
-                continue
-            lo, hi = bounds[ci]
+            ci = _home(line, boxes)
+            lo, hi = boxes[ci][:2]
             width = max(hi - lo, 1.0)
             # A real section heading is set flush with its column, or centred
             # over it.  One floating far to the right belongs to a sidebar whose
@@ -941,37 +1365,51 @@ def extract(path: str) -> dict:
     # against every line stitched so far, a paragraph that began in a right-hand
     # column could never leave the left-hand one it ran into next: that column's
     # full lines all look short beside the first one's.
-    stitched = []
+    #
+    # `recent` puts the paragraph most recently added to at the end.  That is
+    # what the next text is read after, and it is not always the newest one: a
+    # paragraph that has just resumed below a table is older than the table.
+    stitched, recent = [], []
     for key, group, measure in groups:
-        if stitched:
-            prev_key, prev_col, prev_measure, where, tail = stitched[-1]
-            col_right = max(l.x1 for l in tail)
-            prev_full = prev_col[-1].x1 >= col_right - 1.0
-            starts_flush = True
-            if len(group) > 1:
-                starts_flush = group[0].x0 <= min(l.x0 for l in group[1:]) + INDENT_MIN
-            # Text set to a different measure is a different element, not the
-            # rest of this paragraph.  Without this, a paragraph that happened
-            # to end its column full and unpunctuated adopted whatever came next
-            # in reading order: a two-word table cell in one paper, and in
-            # another a full-width table caption spliced mid-sentence.
-            #
-            # The cost is that a sentence running across a page break whose next
-            # page opens with a table is delivered as two paragraphs rather than
-            # one.  Two adjacent cards is a far smaller error than a caption
-            # welded into the middle of a sentence.
-            same_measure = (STITCH_MEASURE * prev_measure <= measure
-                            <= prev_measure / STITCH_MEASURE)
-            # Never stitch across an intervening heading: a new section always
-            # starts a new paragraph, however full the previous column looked.
-            divided = any(prev_key < hk <= key for hk, _ in heads)
-            if prev_full and starts_flush and same_measure and not divided \
-                    and not _SENT_END_RE.search(prev_col[-1].text):
-                tail = tail + group if key[:2] == where else group
-                stitched[-1] = (prev_key, prev_col + group, prev_measure,
-                                key[:2], tail)
-                continue
-        stitched.append((key, group, measure, key[:2], group))
+        # Never stitch across an intervening heading: a new section always
+        # starts a new paragraph, however full the previous column looked.
+        # Intervening means after the paragraph's last line, not its first.  A
+        # run-in heading that was not seen as a break is already inside the
+        # paragraph, and must not cut it off from its own next line.
+        def divided(i):
+            where, tail = stitched[i][3:]
+            end = (*where, tail[-1].y0)
+            return any(end < hk <= key for hk, _ in heads)
+
+        onto = None
+        if recent:
+            prev_key, prev_lines, prev_measure, where, tail = stitched[recent[-1]]
+            # Text set to a different measure, or in a different size, is a
+            # different element, not the rest of this paragraph.  Without this,
+            # a paragraph that happened to end its column full and unpunctuated
+            # adopted whatever came next in reading order: a two-word table cell
+            # in one paper, a full-width table caption spliced mid-sentence in
+            # another, and in a third a whole table as wide as its column.
+            if (_left_open(prev_lines, tail) and _starts_flush(group)
+                    and (_same_measure(prev_measure, measure)
+                         or _runs_on(tail, group))
+                    and abs(_type_size(tail) - _type_size(group)) <= SIZE_TOL
+                    and not divided(recent[-1])):
+                onto = recent[-1]
+            else:
+                onto = _interrupted(stitched, recent, key, group, measure,
+                                    pages[key[0]]["width"])
+                if onto is not None and divided(onto):
+                    onto = None
+        if onto is None:
+            recent.append(len(stitched))
+            stitched.append((key, group, measure, key[:2], group))
+            continue
+        recent.remove(onto)
+        recent.append(onto)
+        prev_key, prev_lines, prev_measure, where, tail = stitched[onto]
+        tail = tail + group if key[:2] == where else group
+        stitched[onto] = (prev_key, prev_lines + group, prev_measure, key[:2], tail)
 
     pending = list(heads)
     paragraphs, section, stop = [], "", False

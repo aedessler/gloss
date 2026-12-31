@@ -82,9 +82,12 @@ window running while you read.
 **Finding paragraphs** is the hard part, and it works at the line level rather
 than trusting PyMuPDF's text blocks — a block can hold two paragraphs, or half of
 one. Pages are cut into regions (horizontal bands, then full-width lines, then
-columns), and paragraph breaks are recovered from three signals: a first-line
+columns, then any block set to a narrower measure of its own), and paragraph
+breaks are recovered from three signals: a first-line
 indent, a last line that ends short of the right margin, and a jump in leading.
-Words hyphenated across a line break are rejoined, rotated watermarks and
+Words hyphenated across a line break are rejoined, a justified line stretched so
+wide that its words arrive separately is made whole, a caption set apart from its
+label ("Fig. 2.") is put back beside it, rotated watermarks and
 figure-internal labels are dropped, an oversized drop cap is folded back into the
 paragraph it opens, and a paragraph continuing across a column or page break is
 stitched back together.
@@ -93,15 +96,26 @@ Cutting at full-width lines is what makes the columns findable. A line that
 crosses the gutter belongs to neither column, so it acts as a horizontal
 separator; without that step a full-width abstract set close above a two-column
 body hides the gutter, the columns interleave, and every "paragraph" becomes one
-line of column 1 welded to one line of column 2. Column width also bounds
-stitching: a paragraph continues into a column of the same measure, never into a
-table cell or a full-width caption that merely came next in reading order.
+line of column 1 welded to one line of column 2. A column that comes out of
+this is cut again in the same way, because on a three-column page an abstract or
+a caption spanning two columns hides the gutter between them until the third
+column has been taken away. Column width also bounds
+stitching: a paragraph continues into a column of the same measure and type size,
+never into a table cell or a caption that merely came next in reading order. When
+a figure or table does come between the two halves of a paragraph, the extractor
+looks past it for the text that carries the sentence on.
+
+A caption that starts in a strip beside its figure and finishes beneath it at
+full width changes measure without ceasing to be one paragraph; it is joined
+where the next line keeps the left edge, the type and the leading.
 
 A document can also have more than one body font size — Nature sets its Methods
 at 7.5 pt against a 9.3 pt body — so the extractor accepts a *set* of body sizes,
 admitting a second one only when its lines are about as long as the main size's.
 That test is what keeps a multi-page table out while letting a genuine second
-body size in. Sizes are sampled from the opening pages and from further in, since
+body size in. How close two sizes are is measured against the larger of them, so
+the answer is the same whichever holds more text: in a short paper the Methods
+and references can outweigh the article itself. Sizes are sampled from the opening pages and from further in, since
 a Methods section nine pages deep is invisible to a sample of the front matter.
 
 **Summarizing** runs in two passes. The first reads the document once and writes

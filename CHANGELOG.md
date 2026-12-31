@@ -13,6 +13,52 @@ how to restart.
 Versions are `major.minor.patch` — the patch number moves for fixes, the minor
 for refinements, the major for a change in how the reader itself works.
 
+## 1.5.2 — 2026-12-31
+
+- **A page of three columns keeps its columns apart.** Science lets an abstract,
+  or a figure and its caption, run across two of its three columns. The two
+  columns under or over it were then read as one, line by line across both: a
+  paragraph lost its opening lines and picked up a line from the column beside
+  it, and the last line above a figure was joined to the caption below.
+- **A caption beside its figure is one piece, and stays out of the paragraph
+  above it.** Set in a narrow strip inside a column, every line of it was taken
+  for the start of a new paragraph, and the first was joined to the unfinished
+  sentence above. A caption that starts beside its figure and finishes beneath
+  it at full width is also kept whole.
+- **A paper whose small print outweighs its text is read.** In a short Nature
+  Communications paper the Methods and references hold more characters than
+  the article does, and the article's own type size was then discarded, so no
+  paragraph of the text got a card.
+- **Headings are recognized in fonts that do not say they are bold.** Nature's
+  "Results" and "References", and the Journal of Climate's numbered headings,
+  are in fonts with no bold flag, so cards carried no section and reference
+  lists were offered for summary. A numbered list item with a bold term in it is
+  no longer taken for a heading.
+- **A section label starts at its heading.** On a page cut into stacked regions
+  — a table above two columns, say — a heading partway down a column labelled
+  the paragraphs above it as well, and one in the right-hand column could be
+  missed. In one paper that marked the Methods as references.
+
+## 1.5.1 — 2026-12-27
+
+- **A paragraph that continues past a figure or table stays one paragraph.**
+  Only the very next block of text was ever tried as its continuation. When a
+  figure sat at the top of the next page, that was the figure's labels or
+  caption, so each half of the paragraph got a card of its own. A continuation
+  that starts with a capital or a number still gets its own card, since nothing
+  tells it apart from a new paragraph.
+- **Tables, captions and running heads no longer end up inside a sentence.**
+  Text as wide as the column was joined on even when it was set in a different
+  size.
+- **A line with very wide word spacing no longer breaks up its paragraph.** The
+  gaps were wide enough for each word to be taken for a line of its own, and so
+  for the start of a new paragraph. Text copied from such a line also comes out
+  in the right order.
+- **A figure caption is one piece, starting at its label.** Where the label
+  ("Fig. 2.") is set apart from the text, it was read after the caption's first
+  line and cut the caption there. A caption, or any other full-width paragraph,
+  also keeps its last line when that line is short.
+
 ## 1.5.0 — 2026-12-26
 
 - **Old papers are cleaned up when Gloss starts.** Nothing in
